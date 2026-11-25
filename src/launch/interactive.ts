@@ -151,6 +151,7 @@ export async function launchInteractiveSubagent(
 	const startTime = Date.now();
 	const backend = getMuxBackend();
 	const rexTarget = backend === "rex" ? requireRexCaller() : undefined;
+	if (ctx.rexBatchRail && !rexTarget) throw new Error("Rex batch lost its caller; no backend fallback is allowed");
 	if (rexTarget && surfacePreCreated) throw new Error("Rex launches require a new native command block, not a pre-created shell");
 	const zellijTarget = !surfacePreCreated && backend === "zellij" ? await resolveZellijTarget() : undefined;
 	const ordinarySurface = zellijTarget || rexTarget
@@ -196,10 +197,15 @@ export async function launchInteractiveSubagent(
 	});
 	let surface: string;
 	try {
-		surface = rexTarget
-			? createRexCommandSurface(surfaceName, argv, launch.forcedCwd ?? prepared.runtimePaths.effectiveCwd ?? ctx.cwd)
-			: ordinarySurface ??
-			(await createZellijCommandSurface(surfaceName, zellijTarget!, getZellijShellCommand(command), zellijContext));
+		const cwd = launch.forcedCwd ?? prepared.runtimePaths.effectiveCwd ?? ctx.cwd;
+		if (rexTarget) {
+			surface = ctx.rexBatchRail
+				? ctx.rexBatchRail(surfaceName, argv, cwd, rexTarget)
+				: createRexCommandSurface(surfaceName, argv, cwd);
+		} else {
+			surface = ordinarySurface ??
+				(await createZellijCommandSurface(surfaceName, zellijTarget!, getZellijShellCommand(command), zellijContext));
+		}
 		traceSubagentLaunch("interactive.surface", {
 			id,
 			name: params.name,

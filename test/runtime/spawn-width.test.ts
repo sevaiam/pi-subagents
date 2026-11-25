@@ -1,4 +1,5 @@
 import { routeSubagentOutcome } from "../../src/runtime/result-router.ts";
+import { REX_PARENT, REX_SESSION, useFakeRex } from "../support/rex.ts";
 import {
 	MAX_SPAWN_WIDTH,
 	claimSpawnWidthSlot,
@@ -17,6 +18,7 @@ import {
 	it,
 	resetSubagentStateForTest,
 	setRunningSubagentForTest,
+	writeExecutable,
 } from "../support/index.ts";
 
 function makeRunning(id: string): RunningSubagent {
@@ -189,6 +191,40 @@ describe("spawn width semaphore", () => {
 		);
 		assert.equal(launches, 2);
 		assert.equal(getLiveSlotCount(), 1);
+	});
+
+	it("uses one shared rail only for multiple visible Rex children", async () => {
+		for (const [backend, visible] of [["rex", 3], ["rex", 1], ["tmux", 3]] as const) {
+			resetSubagentStateForTest();
+			const fake = useFakeRex();
+			if (backend === "tmux") {
+				delete process.env.REX_SESSION;
+				delete process.env.REX_BLOCK;
+				process.env.TMUX = "/tmp/test-tmux";
+				writeExecutable(fake.dir, "tmux", "#!/bin/sh\nexit 0\n");
+			}
+			fake.setState({ splitChildren: ["2", "3", "4"].map((digit) => `block:${digit.repeat(8)}-5555-4555-8555-555555555555`) });
+			const order: string[] = [];
+			const tool = registerToolWithRuntime({
+				loadAgentDefaults: (agent) => ({ mode: agent === "background" ? "background" : "interactive" }),
+				launchSubagent: async (params, ctx) => {
+					order.push(params.name);
+					ctx.rexBatchRail?.(params.name, ["pi"], ctx.cwd, { sessionId: REX_SESSION, blockId: REX_PARENT });
+					return makeRunning(params.name);
+				},
+				launchBackgroundSubagent: async (params, ctx) => {
+					assert.equal(ctx.rexBatchRail, undefined);
+					order.push(params.name);
+					return makeRunning(params.name);
+				},
+			});
+			const children = [child("first-agent"), { ...child("hidden-agent"), agent: "background" },
+				...(visible > 1 ? [child("second-agent"), child("third-agent")] : [])];
+			await tool.execute("call-rail", { children }, undefined, undefined, { ...toolContext(), hasUI: true });
+			assert.deepEqual(order, children.map(({ name }) => name));
+			const ratios = fake.calls().filter((call) => call[1] === "split").map((call) => call[call.indexOf("--ratio") + 1]);
+			assert.deepEqual(ratios, backend === "rex" && visible > 1 ? ["33", "67", "50"] : []);
+		}
 	});
 
 	it("releases a claimed slot through the completion routing path", () => {

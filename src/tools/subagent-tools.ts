@@ -3,6 +3,8 @@ import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import type { AgentDefaults } from "../agents/definitions.ts";
 import { stripInternalLaunchOverrides } from "../launch/launch-overrides.ts";
+import { getMuxBackend } from "../mux.ts";
+import { createRexBatchRail } from "../mux/rex.ts";
 import { resolveVerifierCandidateCount } from "../vf/criteria.ts";
 import {
 	enforceAgentFrontmatter,
@@ -248,18 +250,16 @@ function buildSubagentLaunchContext(
 
 async function launchOneSubagent(
 	toolCallId: string,
-	params: SubagentParamsInput,
-	agentDefs: AgentDefaults | null,
+	{ child: effectiveParams, agentDefs, usesBackgroundLaunch }: { child: SubagentParamsInput; agentDefs: AgentDefaults | null; usesBackgroundLaunch: boolean },
 	ctx: ExtensionContext,
 	runtime: SubagentToolRuntime,
 	pi: ExtensionAPI,
+	rexBatchRail?: SubagentLaunchContext["rexBatchRail"],
 ): Promise<RunningSubagent> {
-	const effectiveParams = enforceAgentFrontmatter(params, agentDefs);
 	// In print/prompt-style runs there is no durable parent turn for async steer
 	// delivery. Force blocking and record the batch as blocking too, so a stop
 	// requested from frontmatter cannot attach `terminate` to the completed
 	// result before the model reads the report it just waited for.
-	const usesBackgroundLaunch = shouldUseBackgroundLaunch(effectiveParams, agentDefs, ctx.hasUI);
 	const forceSynchronousLaunch = shouldForceSynchronousLaunch(ctx.hasUI);
 	const headlessAutoExit = applySynchronousLaunchPolicy(
 		effectiveParams,
@@ -278,6 +278,7 @@ async function launchOneSubagent(
 		});
 		return running;
 	}
+	if (!usesBackgroundLaunch) launchCtx.rexBatchRail = rexBatchRail;
 	return launchSubagentByMode(effectiveParams, launchCtx, runtime, ctx, usesBackgroundLaunch);
 }
 
@@ -428,13 +429,15 @@ export function registerSubagentCoreTools(
 					const agentDefs = runtime.loadAgentDefaults(child.agent, ctx.cwd);
 					const error = getLaunchError(child, agentDefs, currentAgent);
 					if (error) throw new Error(error);
+					const effectiveParams = enforceAgentFrontmatter(child, agentDefs);
+					const usesBackgroundLaunch = shouldUseBackgroundLaunch(effectiveParams, agentDefs, ctx.hasUI);
 					return {
-						child,
-						agentDefs,
+						child: effectiveParams,
+						agentDefs, usesBackgroundLaunch,
 						blocking: resolveSubagentBlocking(child, agentDefs),
 						warning:
 							getSubagentToolsWarning(agentDefs?.tools) ??
-							getBackgroundAutoExitWarning(agentDefs, shouldUseBackgroundLaunch(child, agentDefs, ctx.hasUI)),
+							getBackgroundAutoExitWarning(agentDefs, usesBackgroundLaunch),
 					};
 				});
 				// Slot cost per child: 1 normally, N candidates for a verified
@@ -455,9 +458,10 @@ export function registerSubagentCoreTools(
 						markSubagentBatchBlocking();
 					}
 
+					const visibleCount = prepared.filter((entry) => !entry.usesBackgroundLaunch).length;
+					const rexBatchRail = visibleCount > 1 && getMuxBackend() === "rex" ? createRexBatchRail(visibleCount) : undefined;
 					for (let index = 0; index < prepared.length; index++) {
-						const entry = prepared[index];
-						const running = await launchOneSubagent(toolCallId, entry.child, entry.agentDefs, ctx, runtime, pi);
+						const running = await launchOneSubagent(toolCallId, prepared[index], ctx, runtime, pi, rexBatchRail);
 						unlaunchedSlots -= slotCosts[index];
 						launched.push(running);
 						runtime.wireSubagentSteerBack(pi, running, running.completionPromise!);

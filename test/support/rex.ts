@@ -23,12 +23,14 @@ const json = value => console.log(JSON.stringify(value));
 if (args[0] !== '--autostart=false' || args[args.indexOf('-s') + 1] !== ${JSON.stringify(REX_SESSION)}) process.exit(90);
 const op = args[1];
 if (op === 'block' && args[2] === 'inspect') {
- if (state.lookupFail || (state.parentGone && args[3] === ${JSON.stringify(REX_PARENT)})) process.exit(3);
+ if (state.lookupFail || args[3] === state.missingBlock || (state.parentGone && args[3] === ${JSON.stringify(REX_PARENT)})) process.exit(3);
  if (state.malformed) { console.log('not-json'); process.exit(0); }
  json({session_id:state.wrongSession ? 'other' : ${JSON.stringify(REX_SESSION)}, block:{block_id:state.wrongBlock ? 'other' : args[3], window_id:${JSON.stringify(REX_WINDOW)},label:state.label ?? 'Manual title'}});
 } else if (op === 'split') {
  if (state.splitFail) process.exit(3);
- json({session_id:${JSON.stringify(REX_SESSION)},anchor_id:state.badAnchor ? 'other' : args[args.indexOf('-b')+1],block_ids:[state.parentAsChild ? ${JSON.stringify(REX_PARENT)} : ${JSON.stringify(REX_CHILD)}]});
+ const next = state.splitChildren?.shift();
+ if (next) fs.writeFileSync(${JSON.stringify(state)}, JSON.stringify(state));
+ json({session_id:${JSON.stringify(REX_SESSION)},anchor_id:state.badAnchor ? 'other' : args[args.indexOf('-b')+1],block_ids:[state.parentAsChild ? ${JSON.stringify(REX_PARENT)} : next ?? ${JSON.stringify(REX_CHILD)}]});
 } else if (op === 'capture') {
  if (state.captureFail) process.exit(3);
  setTimeout(() => console.log(state.screen ?? 'line one\\nline two'), state.captureDelay ?? 0);

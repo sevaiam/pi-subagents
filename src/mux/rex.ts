@@ -88,18 +88,60 @@ export function createRexCommandSurface(
 	const caller = requireRexCaller();
 	const anchor = fromSurface ? { ...caller, blockId: fromSurface } : caller;
 	inspectRexBlock(anchor);
+	return splitRexCommandSurface(name, argv, cwd, anchor, direction, caller);
+}
+
+function splitRexCommandSurface(
+	name: string,
+	argv: string[],
+	cwd: string,
+	anchor: RexTarget,
+	direction: "left" | "right" | "up" | "down",
+	caller: RexTarget,
+	ratio?: number,
+): string {
 	if (argv.length === 0) throw new Error("Rex child launch requires an explicit command");
 	const splitDirection = direction === "up" ? "above" : direction === "down" ? "below" : direction;
 	const args = scopedArgs(anchor, ["split", "-b", anchor.blockId, "--split", splitDirection,
 		"--focus=false", "--keep-open", "--shell=none", "--label", name, "-c", cwd, "--json"]);
+	if (ratio !== undefined) args.push("--ratio", String(ratio));
 	const result = JSON.parse(execFileSync("rex", [...args, "--", ...argv], OPTIONS));
 	const surface = result?.block_ids?.[0];
-	if (!BLOCK.test(surface ?? "") || surface === anchor.blockId || result?.anchor_id !== anchor.blockId ||
+	if (!Array.isArray(result?.block_ids) || result.block_ids.length !== 1 || !BLOCK.test(surface ?? "") ||
+		surface === anchor.blockId || surface === caller.blockId || result?.anchor_id !== anchor.blockId ||
 		(result.session_id !== undefined && result.session_id !== caller.sessionId)) {
 		// Never guess a target or retry a creation with an ambiguous result.
 		throw new Error("Rex split returned an invalid child/anchor identity; inspect Rex before retrying");
 	}
 	return surface;
+}
+
+export type RexBatchRail = (name: string, argv: string[], cwd: string, caller: RexTarget) => string;
+
+export function createRexBatchRail(count: number): RexBatchRail {
+	const parent = requireRexCaller();
+	const windowId = inspectRexBlock(parent).window_id;
+	const children = new Set<string>();
+	let tail = parent;
+	return (name, argv, cwd, caller) => {
+		if (children.size >= count) throw new Error("Rex batch has no remaining slots");
+		if (caller.sessionId !== parent.sessionId || caller.blockId !== parent.blockId) {
+			throw new Error("Rex batch caller changed; refusing to place child");
+		}
+		if (inspectRexBlock(parent).window_id !== windowId ||
+			(tail !== parent && inspectRexBlock(tail).window_id !== windowId)) {
+			throw new Error("Rex batch anchor moved out of its original window");
+		}
+		const first = children.size === 0;
+		// Tail holds all unallocated height. Keep one slot in it and give the rest to the new tail.
+		const slots = count - children.size + 1;
+		const surface = splitRexCommandSurface(name, argv, cwd, tail,
+			first ? "right" : "down", parent, first ? 33 : Math.round(100 * (slots - 1) / slots));
+		if (children.has(surface)) throw new Error("Rex split reused a batch child ID; inspect Rex before retrying");
+		children.add(surface);
+		tail = rexChildTarget(parent, surface);
+		return surface;
+	};
 }
 
 export function sendRexCommand(surface: string, command: string, owned?: RexChildTarget): void {

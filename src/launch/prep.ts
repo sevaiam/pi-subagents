@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import type { AgentDefaults } from "../agents/definitions.ts";
 import { loadAgentDefaults as loadAgentDefaultsFromDefinitions } from "../agents/definitions.ts";
 import { getArtifactStorageRoot } from "../artifact-storage.ts";
+import type { RexBatchRail } from "../mux/rex.ts";
 import {
 	buildIdentityBlock,
 	type PersistedSubagentLaunchMetadata,
@@ -54,6 +55,7 @@ export interface SubagentLaunchContext {
 	modelRegistry?: ModelRegistryLike;
 
 	launchToolCallId?: string;
+	rexBatchRail?: RexBatchRail;
 	/** Override for auto-exit (used in headless mode to force auto-exit on). */
 	autoExit?: boolean;
 	/** Parent model ref to inherit when the agent frontmatter doesn't define a model. */

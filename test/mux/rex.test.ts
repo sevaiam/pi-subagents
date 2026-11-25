@@ -2,7 +2,7 @@ import { assert, describe, it, writeExecutable, writeFileSync } from "../support
 import { getMuxBackend, requireMuxBackend } from "../../src/mux/core.ts";
 import { closeSurface, closeSurfaceAsync, readScreen, readScreenAsync, sendCommand, sendShellCommand } from "../../src/mux/io.ts";
 import { createSurface, createSurfaceSplit, renameCurrentTab, renameWorkspace } from "../../src/mux/surfaces.ts";
-import { createRexCommandSurface, waitForRexExit, rexChildTarget } from "../../src/mux/rex.ts";
+import { createRexBatchRail, createRexCommandSurface, waitForRexExit, rexChildTarget } from "../../src/mux/rex.ts";
 import { pollForExit } from "../../src/mux/poll.ts";
 import { readFileSync, existsSync } from "node:fs";
 import { REX_CHILD, REX_PARENT, REX_SESSION, useFakeRex } from "../support/rex.ts";
@@ -66,6 +66,39 @@ describe("native Rex backend", () => {
 		assert.deepEqual(call, ["--autostart=false", "split", "-b", REX_PARENT, "--split", "right", "--focus=false",
 			"--keep-open", "--shell=none", "--label", "--Child label", "-c", "/project with spaces", "--json",
 			"-s", REX_SESSION, "--", ...argv]);
+	});
+
+	it("stacks a label-ordered batch under its own anchors, with one third of the caller width", () => {
+		const f = useFakeRex();
+		const second = "block:55555555-5555-4555-8555-555555555555";
+		const third = "block:66666666-6666-4666-8666-666666666666";
+		const other = "block:77777777-7777-4777-8777-777777777777";
+		f.setState({ splitChildren: [REX_CHILD, other, second, third] });
+		const rail = createRexBatchRail(3);
+		const concurrentRail = createRexBatchRail(2);
+		const caller = { sessionId: REX_SESSION, blockId: REX_PARENT };
+		assert.equal(rail("First", ["pi"], "/project", caller), REX_CHILD);
+		assert.equal(concurrentRail("Other batch", ["pi"], "/project", caller), other);
+		assert.equal(rail("Second", ["pi"], "/project", caller), second);
+		assert.equal(rail("Third", ["pi"], "/project", caller), third);
+		const splits = mutations(f.calls());
+		assert.deepEqual(splits.map((args) => ["--label", "-b", "--split", "--ratio"].map((flag) => args[args.indexOf(flag) + 1])), [
+			["First", REX_PARENT, "right", "33"],
+			["Other batch", REX_PARENT, "right", "33"],
+			["Second", REX_CHILD, "below", "67"],
+			["Third", second, "below", "50"],
+		]);
+		assert.ok(splits.every((args) => args.includes("--focus=false")));
+	});
+
+	it("refuses to split a stale batch tail or replace it with the focused block", () => {
+		const f = useFakeRex();
+		const rail = createRexBatchRail(2);
+		const caller = { sessionId: REX_SESSION, blockId: REX_PARENT };
+		rail("First", ["pi"], "/project", caller);
+		f.setState({ missingBlock: REX_CHILD });
+		assert.throws(() => rail("Second", ["pi"], "/project", caller));
+		assert.equal(mutations(f.calls()).length, 1);
 	});
 
 	it("never retries a failed or ambiguous creation in another backend", () => {

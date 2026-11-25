@@ -966,7 +966,9 @@ Live test knobs:
 
 ## Rex placement and lifecycle
 
-Rex launches each interactive child in a block beside the caller's explicit block. Creation uses exact argv, the child's working directory, and `--focus=false`. It does not type a launch command into a shell or create a project session. Herdr placement options do not affect Rex.
+Rex launches interactive children relative to the caller's explicit block. Creation uses exact argv, the child's working directory, and `--focus=false`. It does not type a launch command into a shell or create a project session. Herdr placement options do not affect Rex.
+
+In a batch with more than one interactive child, the first split puts the children in the rightmost 33% of the caller block. Later splits stack the children from top to bottom in input order, with approximately equal heights. Background children do not take a slot in the column. Single interactive launches and separate resumes keep the usual placement. If a batch anchor disappears, the launch stops rather than splitting the focused block.
 
 The child receives the existing parent-environment snapshot and its own Rex session/block identity. `PI_SUBAGENT_SURFACE` identifies the child block, not the parent's block. Rex does not require zsh; the existing Pi command or `PI_SUBAGENT_PI_COMMAND` wrapper remains in use. Native launches do not run interactive shell startup files.
 
