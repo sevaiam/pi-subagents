@@ -25,10 +25,11 @@ export function rexChildTarget(parent: RexTarget, blockId: string): RexChildTarg
 	return { sessionId: parent.sessionId, blockId, parentBlockId: parent.blockId };
 }
 
-export function rexCaller(env: NodeJS.ProcessEnv = process.env): RexTarget | null {
-	if (!SESSION.test(env.REX_SESSION ?? "") || !BLOCK.test(env.REX_BLOCK ?? "")) return null;
+export function rexCaller(env: NodeJS.ProcessEnv = process.env): { sessionId?: string; blockId: string } | null {
+	if (!BLOCK.test(env.REX_BLOCK ?? "")) return null;
+	if (env.REX_SESSION !== undefined && !SESSION.test(env.REX_SESSION)) return null;
 	if (["HERDR_ENV", "HERDR_PANE_ID", "HERDR_TAB_ID"].some((key) => env[key] !== undefined)) return null;
-	return { sessionId: env.REX_SESSION!, blockId: env.REX_BLOCK! };
+	return { ...(env.REX_SESSION ? { sessionId: env.REX_SESSION } : {}), blockId: env.REX_BLOCK! };
 }
 
 function scopedArgs(target: RexTarget, args: string[]): string[] {
@@ -36,24 +37,31 @@ function scopedArgs(target: RexTarget, args: string[]): string[] {
 	return ["--autostart=false", ...args, "-s", target.sessionId];
 }
 
-function json(target: RexTarget, args: string[]): any {
-	return JSON.parse(execFileSync("rex", scopedArgs(target, args), OPTIONS));
+function inspectBlock(
+	blockId: string,
+	sessionId?: string,
+): { sessionId: string; block: { block_id: string; window_id: string; label?: string } } {
+	if (!BLOCK.test(blockId) || (sessionId !== undefined && !SESSION.test(sessionId))) {
+		throw new Error("Invalid Rex session/block identity");
+	}
+	const args = ["--autostart=false", "block", "inspect", blockId, "--json", ...(sessionId ? ["-s", sessionId] : [])];
+	const value = JSON.parse(execFileSync("rex", args, OPTIONS));
+	if (!SESSION.test(value?.session_id ?? "") || (sessionId && value.session_id !== sessionId) ||
+		value?.block?.block_id !== blockId || !WINDOW.test(value?.block?.window_id ?? "")) {
+		throw new Error("Rex did not return the requested block in its owning session");
+	}
+	return { sessionId: value.session_id, block: value.block };
 }
 
 export function inspectRexBlock(target: RexTarget): { block_id: string; window_id: string; label?: string } {
-	const value = json(target, ["block", "inspect", target.blockId, "--json"]);
-	if (value?.session_id !== target.sessionId || value?.block?.block_id !== target.blockId ||
-		!WINDOW.test(value?.block?.window_id ?? "")) {
-		throw new Error("Rex did not return the requested block in its owning session");
-	}
-	return value.block;
+	return inspectBlock(target.blockId, target.sessionId).block;
 }
 
 export function requireRexCaller(): RexTarget {
-	const target = rexCaller();
-	if (!target) throw new Error("Rex requires an unambiguous REX_SESSION and REX_BLOCK; no backend fallback is allowed");
-	inspectRexBlock(target);
-	return target;
+	const caller = rexCaller();
+	if (!caller) throw new Error("Rex requires an unambiguous REX_BLOCK; no backend fallback is allowed");
+	const { sessionId } = inspectBlock(caller.blockId, caller.sessionId);
+	return { sessionId, blockId: caller.blockId };
 }
 
 export function isRexRuntimeAvailable(hasCommand: (command: string) => boolean): boolean {

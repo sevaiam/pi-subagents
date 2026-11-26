@@ -20,12 +20,17 @@ const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n');
 const state = JSON.parse(fs.readFileSync(${JSON.stringify(state)}, 'utf8'));
 const json = value => console.log(JSON.stringify(value));
-if (args[0] !== '--autostart=false' || args[args.indexOf('-s') + 1] !== ${JSON.stringify(REX_SESSION)}) process.exit(90);
 const op = args[1];
+const sIndex = args.indexOf('-s');
+const sessionArg = sIndex >= 0 ? args[sIndex + 1] : undefined;
+if (args[0] !== '--autostart=false') process.exit(90);
 if (op === 'block' && args[2] === 'inspect') {
+ if (sessionArg !== undefined ? sessionArg !== ${JSON.stringify(REX_SESSION)} : !process.env.REX_BLOCK) process.exit(90);
  if (state.lookupFail || args[3] === state.missingBlock || (state.parentGone && args[3] === ${JSON.stringify(REX_PARENT)})) process.exit(3);
  if (state.malformed) { console.log('not-json'); process.exit(0); }
  json({session_id:state.wrongSession ? 'other' : ${JSON.stringify(REX_SESSION)}, block:{block_id:state.wrongBlock ? 'other' : args[3], window_id:${JSON.stringify(REX_WINDOW)},label:state.label ?? 'Manual title'}});
+} else if (sessionArg !== ${JSON.stringify(REX_SESSION)}) {
+ process.exit(90);
 } else if (op === 'split') {
  if (state.splitFail) process.exit(3);
  const next = state.splitChildren?.shift();
@@ -52,7 +57,6 @@ if (op === 'block' && args[2] === 'inspect') {
 	for (const key of Object.keys(process.env)) {
 		if (/^(HERDR|CMUX|TMUX|WEZTERM|ZELLIJ|REX)/.test(key)) delete process.env[key];
 	}
-	process.env.REX_SESSION = REX_SESSION;
 	process.env.REX_BLOCK = REX_PARENT;
 	delete process.env.PI_SUBAGENT_MUX;
 	process.env.PATH = dir;

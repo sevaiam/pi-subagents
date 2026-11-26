@@ -23,9 +23,12 @@ function assertWaiterReaped(dir: string): void {
 }
 
 describe("native Rex backend", () => {
-	it("selects Rex with only Rex caller markers even when Herdr is executable", () => {
+	it("selects Rex with REX_BLOCK alone or with matching REX_SESSION even when Herdr is executable", () => {
 		const f = useFakeRex();
 		writeExecutable(f.dir, "herdr", "#!/bin/sh\necho 'must not probe Herdr' >&2\nexit 99\n");
+		assert.equal(process.env.REX_SESSION, undefined);
+		assert.equal(getMuxBackend(), "rex");
+		process.env.REX_SESSION = REX_SESSION;
 		assert.equal(getMuxBackend(), "rex");
 		process.env.PI_SUBAGENT_MUX = "rex";
 		assert.equal(getMuxBackend(), "rex");
@@ -34,8 +37,9 @@ describe("native Rex backend", () => {
 	it("fails closed for mixed, incomplete, invalid, forced-conflicting and absent contexts", () => {
 		for (const changes of [
 			{ HERDR_ENV: "1" }, { HERDR_PANE_ID: "w1:p1" }, { HERDR_TAB_ID: "w1:t1" },
-			{ REX_BLOCK: undefined }, { REX_SESSION: undefined }, { REX_BLOCK: "focused" },
-			{ REX_SESSION: "work" }, { PI_SUBAGENT_MUX: "herdr" }, { PI_SUBAGENT_MUX: "tmux" },
+			{ REX_BLOCK: undefined }, { REX_SESSION: REX_SESSION, REX_BLOCK: undefined }, { REX_BLOCK: "focused" },
+			{ REX_SESSION: "work" }, { REX_SESSION: "session:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" },
+			{ PI_SUBAGENT_MUX: "herdr" }, { PI_SUBAGENT_MUX: "tmux" },
 			{ PI_SUBAGENT_MUX: "typo" }, { TMUX: "outer" },
 			{ REX_SESSION: undefined, REX_BLOCK: undefined },
 		]) {

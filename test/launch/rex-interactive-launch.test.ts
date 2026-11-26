@@ -301,6 +301,14 @@ describe("Rex interactive launch integration", () => {
 			assert.deepEqual(JSON.parse(readFileSync(output, "utf8")), { cwd: realpathSync(f.dir), args: ["quoted ' value", "$(not shell)"],
 				block: REX_CHILD, session: REX_SESSION, surface: REX_CHILD, mux: "rex", value: "value with spaces" });
 			assert.equal(existsSync(launch.capsulePath), false);
+			const blockOnly = buildInteractiveShellCommand({ cwd: f.dir, piArgs: ["block-only"],
+				envOverrides: { TEST_VALUE: "no session var", REX_BLOCK: REX_PARENT, REX_SESSION: "stale", HERDR_ENV: "1", PI_SUBAGENT_SURFACE: REX_PARENT },
+				doneSentinelFile: join(f.dir, "done-block-only"), rexParent: { sessionId: REX_SESSION, blockId: REX_PARENT } });
+			const blockOnlyResult = spawnSync(blockOnly.argv[0], blockOnly.argv.slice(1), { encoding: "utf8", env: { PATH: f.dir, REX_BLOCK: REX_CHILD } });
+			assert.equal(blockOnlyResult.status, 0, blockOnlyResult.stderr);
+			assert.deepEqual(JSON.parse(readFileSync(output, "utf8")), { cwd: realpathSync(f.dir), args: ["block-only"],
+				block: REX_CHILD, surface: REX_CHILD, mux: "rex", value: "no session var" });
+			assert.equal(existsSync(blockOnly.capsulePath), false);
 		} finally {
 			if (previous === undefined) delete process.env.PI_SUBAGENT_PI_COMMAND; else process.env.PI_SUBAGENT_PI_COMMAND = previous;
 			rmSync(output, { force: true });

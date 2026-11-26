@@ -92,7 +92,8 @@ if (capsule.rexParent) {
 	const session = process.env.REX_SESSION;
 	const block = process.env.REX_BLOCK;
 	const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-	if (session !== capsule.rexParent.sessionId || !new RegExp(`^block:${uuid}$`, "i").test(block ?? "") ||
+	if ((session !== undefined && session !== capsule.rexParent.sessionId) ||
+		!new RegExp(`^block:${uuid}$`, "i").test(block ?? "") ||
 		block === capsule.rexParent.blockId) {
 		process.stderr.write("run-child: invalid Rex child identity; refusing inherited parent target\n");
 		process.exit(2);
@@ -104,7 +105,7 @@ if (capsule.rexParent) {
 	for (const [key, value] of Object.entries(process.env)) {
 		if (key.startsWith("REX") && typeof value === "string") env[key] = value;
 	}
-	env.REX_SESSION = session;
+	if (typeof session === "string") env.REX_SESSION = session;
 	env.REX_BLOCK = block;
 	env.PI_SUBAGENT_SURFACE = block;
 	env.PI_SUBAGENT_MUX = "rex";
