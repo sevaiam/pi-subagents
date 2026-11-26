@@ -14,7 +14,7 @@ import {
 } from "../launch/policy.ts";
 import type { SubagentLaunchContext } from "../launch/prep.ts";
 import { parseSpawnEnv, resolveSpawnPolicy } from "../spawn/policy.ts";
-import { findRunningSubagent } from "../runtime/running-registry.ts";
+import { findRunningSubagent, rollbackFailedBatchLaunch } from "../runtime/running-registry.ts";
 import {
 	asSubagentToolResult,
 	getCoordinatorOnlyTurnPrompt,
@@ -25,7 +25,6 @@ import {
 	claimSpawnWidthSlot,
 	getLiveSlotCount,
 	getSpawnWidthLimit,
-	releaseSlots,
 	releaseSpawnWidthSlotOnCompletion,
 	tryAcquireSlots,
 } from "../runtime/spawn-width.ts";
@@ -464,12 +463,12 @@ export function registerSubagentCoreTools(
 						const running = await launchOneSubagent(toolCallId, prepared[index], ctx, runtime, pi, rexBatchRail);
 						unlaunchedSlots -= slotCosts[index];
 						launched.push(running);
-						runtime.wireSubagentSteerBack(pi, running, running.completionPromise!);
 					}
 				} catch (error) {
-					releaseSlots(unlaunchedSlots);
+					await rollbackFailedBatchLaunch(launched, unlaunchedSlots, (running) => runtime.stopRunningSubagent(running));
 					throw error;
 				}
+				for (const running of launched) runtime.wireSubagentSteerBack(pi, running, running.completionPromise!);
 				runtime.startWidgetRefresh();
 				const warnings = prepared.map((entry) => entry.warning?.message ?? "");
 				const warningPrefix = warnings.filter(Boolean).join("\n\n");

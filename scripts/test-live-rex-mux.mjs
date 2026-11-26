@@ -11,7 +11,7 @@ if (process.env.PI_SUBAGENT_ALLOW_LIVE_WINDOWS !== "1") {
   console.log("SKIP: set PI_SUBAGENT_ALLOW_LIVE_WINDOWS=1 to create an isolated Rex test session.");
   process.exit(0);
 }
-const { createRexCommandSurface, closeRexSurface, rexChildTarget, waitForRexExit, readRexScreen, sendRexCommand, renameRexChild } = await import("../src/mux/rex.ts");
+const { createRexBatchRail, createRexCommandSurface, closeRexSurface, rexChildTarget, waitForRexExit, readRexScreen, sendRexCommand, renameRexChild } = await import("../src/mux/rex.ts");
 const { getMuxBackend } = await import("../src/mux/core.ts");
 const { pollForExit } = await import("../src/mux/poll.ts");
 const { buildInteractiveShellCommand } = await import("../src/launch/shell-command.ts");
@@ -170,6 +170,17 @@ try {
   for (const key of ["PI_SUBAGENT_NAME", "PI_SUBAGENT_SURFACE", "PI_SUBAGENT_INITIAL_TITLE"]) delete process.env[key];
   close(named);
   console.log("PASS: child title preserves model/agent tags and manual edits");
+
+  const rail = createRexBatchRail(7);
+  const railBlocks = [];
+  for (let i = 0; i < 7; i++) {
+    const b = rail(`rail-${i + 1}`, [process.execPath, "-e", "setInterval(()=>{},1000)"], root, parent);
+    children.set(b, rexChildTarget(parent, b));
+    railBlocks.push(b);
+  }
+  assert.equal(new Set(railBlocks).size, 7);
+  for (const b of railBlocks.reverse()) close(b);
+  console.log("PASS: 7-pane createRexBatchRail geometry and LIFO cleanup");
 
   const orphan = create([process.execPath, "-e", "setInterval(()=>{},1000)"]);
   const saved = children.get(orphan);

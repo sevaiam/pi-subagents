@@ -11,7 +11,7 @@ import {
 	requestSubagentBatchStop,
 	runningSubagents,
 } from "./state.ts";
-import { releaseSpawnWidthSlot } from "./spawn-width.ts";
+import { releaseSlots, releaseSpawnWidthSlot } from "./spawn-width.ts";
 
 export interface RunningRegistryRuntime {
 	formatElapsed(elapsed: number): string;
@@ -129,6 +129,23 @@ export async function stopRunningSubagent(
 		disposeSubagentLaunchCapsule(running);
 	}
 	releaseSpawnWidthSlot(running);
+}
+
+export async function rollbackFailedBatchLaunch(
+	launched: readonly RunningSubagent[],
+	unlaunchedSlots: number,
+	stop: (running: RunningSubagent) => Promise<void>,
+): Promise<void> {
+	releaseSlots(unlaunchedSlots);
+	for (let index = launched.length - 1; index >= 0; index--) {
+		const running = launched[index]!;
+		running.allowSteerDelivery = false;
+		running.completionPromise?.catch(() => {});
+		runningSubagents.delete(running.id);
+		try {
+			await stop(running);
+		} catch {}
+	}
 }
 
 export function getStartedSubagentDetails(
