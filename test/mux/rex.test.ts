@@ -6,8 +6,27 @@ import { createRexBatchRail, createRexCommandSurface, waitForRexExit, rexChildTa
 import { pollForExit } from "../../src/mux/poll.ts";
 import { readFileSync, existsSync } from "node:fs";
 import { REX_CHILD, REX_PARENT, REX_SESSION, useFakeRex } from "../support/rex.ts";
+import { outstandingWork } from "../../src/runtime/outstanding-work.ts";
+import type { RunningSubagent } from "../../src/types.ts";
 
 const mutations = (calls: string[][]) => calls.filter((args) => !args.includes("inspect") && !args.includes("capture") && !args.includes("wait"));
+const splitPlacement = (calls: string[][]) => mutations(calls).map((args) => ["-b", "--split", "--ratio"].map((flag) => args[args.indexOf(flag) + 1]));
+const RAIL_TOP = "block:88888888-8888-4888-8888-888888888888";
+const RAIL_BOTTOM = "block:99999999-9999-4999-8999-999999999999";
+
+/** Tiled layout with the caller on the left two thirds and the given blocks as [id, rect]. */
+function tiledLayers(...blocks: [string, number[]][]) {
+	const nodes = [[REX_PARENT, [0, 0, 0.67, 1]] as [string, number[]], ...blocks];
+	const layout = nodes.reduceRight<unknown>((after, [block_id, rect]) =>
+		after ? { split: { before: { block_id, rect }, after } } : { block_id, rect }, undefined);
+	return [{ kind: "tiled", layout }];
+}
+
+function withRunningRexChildren(blocks: string[], run: () => void, parentBlockId = REX_PARENT): void {
+	blocks.forEach((blockId, index) => outstandingWork.running.set(`rail-${index}`,
+		{ id: `rail-${index}`, rexTarget: { sessionId: REX_SESSION, blockId, parentBlockId } } as unknown as RunningSubagent));
+	try { run(); } finally { blocks.forEach((_, index) => outstandingWork.running.delete(`rail-${index}`)); }
+}
 
 async function waitForPid(dir: string): Promise<void> {
 	for (let attempt = 0; attempt < 100; attempt++) {
@@ -69,7 +88,49 @@ describe("native Rex backend", () => {
 		const [call] = mutations(f.calls());
 		assert.deepEqual(call, ["--autostart=false", "split", "-b", REX_PARENT, "--split", "right", "--focus=false",
 			"--keep-open", "--shell=none", "--label", "--Child label", "-c", "/project with spaces", "--json",
-			"-s", REX_SESSION, "--", ...argv]);
+			"-s", REX_SESSION, "--ratio", "33", "--", ...argv]);
+	});
+
+	it("stacks a later single launch into the tallest live rail child instead of splitting the caller again", () => {
+		const f = useFakeRex();
+		f.setState({ layers: tiledLayers([RAIL_TOP, [0.67, 0, 0.33, 0.25]], [RAIL_BOTTOM, [0.67, 0.25, 0.33, 0.75]]) });
+		withRunningRexChildren([RAIL_TOP, RAIL_BOTTOM], () => {
+			assert.equal(createRexCommandSurface("Second", ["pi"], "/project"), REX_CHILD);
+		});
+		assert.deepEqual(splitPlacement(f.calls()), [[RAIL_BOTTOM, "below", "50"]]);
+		assert.ok(mutations(f.calls()).every((args) => args.includes("--focus=false")));
+	});
+
+	it("opens a fresh one-third rail when no live rail child can be verified", () => {
+		const rail = [RAIL_TOP, [0.67, 0, 0.33, 1]] as [string, number[]];
+		for (const [state, blocks, owner] of [
+			[{}, [], REX_PARENT],
+			[{ layers: tiledLayers(rail) }, [RAIL_TOP], "block:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"],
+			[{ layers: tiledLayers() }, [RAIL_TOP], REX_PARENT],
+			[{ layers: tiledLayers([RAIL_TOP, [0, 0, 0.1, 1]]) }, [RAIL_TOP], REX_PARENT],
+			[{ layers: [{ kind: "floating", layout: { block_id: RAIL_TOP, rect: [0.67, 0, 0.33, 1] } }] }, [RAIL_TOP], REX_PARENT],
+			[{ windowFail: true, layers: tiledLayers(rail) }, [RAIL_TOP], REX_PARENT],
+			[{ layers: tiledLayers(rail) }, [REX_PARENT], REX_PARENT],
+		] as [Record<string, unknown>, string[], string][]) {
+			const f = useFakeRex();f.setState(state);
+			withRunningRexChildren(blocks, () => {
+				assert.equal(createRexCommandSurface("Child", ["pi"], "/project"), REX_CHILD);
+			}, owner);
+			assert.deepEqual(splitPlacement(f.calls()), [[REX_PARENT, "right", "33"]], JSON.stringify(state));
+		}
+	});
+
+	it("stacks a batch under an existing live rail without shrinking the caller", () => {
+		const f = useFakeRex();
+		const second = "block:55555555-5555-4555-8555-555555555555";
+		f.setState({ splitChildren: [REX_CHILD, second], layers: tiledLayers([RAIL_TOP, [0.67, 0, 0.33, 1]]) });
+		const caller = { sessionId: REX_SESSION, blockId: REX_PARENT };
+		withRunningRexChildren([RAIL_TOP], () => {
+			const rail = createRexBatchRail(2);
+			assert.equal(rail("First", ["pi"], "/project", caller), REX_CHILD);
+			assert.equal(rail("Second", ["pi"], "/project", caller), second);
+		});
+		assert.deepEqual(splitPlacement(f.calls()), [[RAIL_TOP, "below", "67"], [REX_CHILD, "below", "50"]]);
 	});
 
 	it("stacks a label-ordered batch under its own anchors, with one third of the caller width", () => {

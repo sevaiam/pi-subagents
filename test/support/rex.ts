@@ -31,6 +31,9 @@ if (op === 'block' && args[2] === 'inspect') {
  json({session_id:state.wrongSession ? 'other' : ${JSON.stringify(REX_SESSION)}, block:{block_id:state.wrongBlock ? 'other' : args[3], window_id:${JSON.stringify(REX_WINDOW)},label:state.label ?? 'Manual title'}});
 } else if (sessionArg !== ${JSON.stringify(REX_SESSION)}) {
  process.exit(90);
+} else if (op === 'window' && args[2] === 'inspect') {
+ if (state.windowFail || args[3] !== ${JSON.stringify(REX_WINDOW)}) process.exit(3);
+ json({session_id:${JSON.stringify(REX_SESSION)},window_id:args[3],layers:state.layers ?? []});
 } else if (op === 'split') {
  if (state.splitFail) process.exit(3);
  const next = state.splitChildren?.shift();

@@ -1,5 +1,6 @@
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
+import { outstandingWork } from "../runtime/outstanding-work.ts";
 
 const execAsync = promisify(execFile);
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
@@ -85,18 +86,56 @@ function childTarget(surface: string, owned?: RexChildTarget): RexTarget {
 	return target;
 }
 
-/** Start the existing capsule runner directly. No shell input, startup delay, or focus transaction. */
-export function createRexCommandSurface(
-	name: string,
-	argv: string[],
-	cwd: string,
-	direction: "left" | "right" | "up" | "down" = "right",
-	fromSurface?: string,
-): string {
+/** Tiled block rects in one window, from a session-scoped lookup that must return that exact window. */
+function windowBlockRects(target: RexTarget, windowId: string): Map<string, number[]> {
+	const value = JSON.parse(execFileSync("rex", scopedArgs(target, ["window", "inspect", windowId, "--json"]), OPTIONS));
+	if (value?.session_id !== target.sessionId || value?.window_id !== windowId) {
+		throw new Error("Rex did not return the requested window in its owning session");
+	}
+	const rects = new Map<string, number[]>();
+	const walk = (node: any): void => {
+		if (BLOCK.test(node?.block_id ?? "") && Array.isArray(node.rect) && node.rect.length === 4) rects.set(node.block_id, node.rect);
+		if (node?.split) { walk(node.split.before); walk(node.split.after); }
+	};
+	for (const layer of value.layers ?? []) if (layer?.kind === "tiled") walk(layer.layout);
+	return rects;
+}
+
+/**
+ * Tallest live child this caller launched, right of the caller in its window. Ownership comes only from
+ * the running registry; any failed check returns undefined so the caller gets a fresh rail, never a guess.
+ */
+function existingRexRail(caller: RexTarget, windowId: string): RexChildTarget | undefined {
+	try {
+		const owned = [...outstandingWork.running.values()].flatMap(({ rexTarget }) =>
+			rexTarget && rexTarget.sessionId === caller.sessionId && rexTarget.parentBlockId === caller.blockId
+				? [rexChildTarget(caller, rexTarget.blockId)] : []);
+		if (owned.length === 0) return undefined;
+		const rects = windowBlockRects(caller, windowId);
+		const parent = rects.get(caller.blockId);
+		if (!parent) return undefined;
+		let best: { target: RexChildTarget; height: number } | undefined;
+		for (const target of owned) {
+			const rect = rects.get(target.blockId);
+			if (!rect || rect[0] < parent[0] + parent[2] - 1e-6) continue;
+			if (!best || rect[3] > best.height) best = { target, height: rect[3] };
+		}
+		return best?.target;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * Start the existing capsule runner directly. No shell input, startup delay, or focus transaction.
+ * Children share one right rail of one third of the caller's width: join a live rail, or open it.
+ */
+export function createRexCommandSurface(name: string, argv: string[], cwd: string): string {
 	const caller = requireRexCaller();
-	const anchor = fromSurface ? { ...caller, blockId: fromSurface } : caller;
-	inspectRexBlock(anchor);
-	return splitRexCommandSurface(name, argv, cwd, anchor, direction, caller);
+	const rail = existingRexRail(caller, inspectRexBlock(caller).window_id);
+	return rail
+		? splitRexCommandSurface(name, argv, cwd, rail, "down", caller, 50)
+		: splitRexCommandSurface(name, argv, cwd, caller, "right", caller, 33);
 }
 
 function splitRexCommandSurface(
@@ -130,7 +169,8 @@ export function createRexBatchRail(count: number): RexBatchRail {
 	const parent = requireRexCaller();
 	const windowId = inspectRexBlock(parent).window_id;
 	const children = new Set<string>();
-	let tail = parent;
+	const rail = existingRexRail(parent, windowId);
+	let tail: RexTarget = rail ?? parent;
 	return (name, argv, cwd, caller) => {
 		if (children.size >= count) throw new Error("Rex batch has no remaining slots");
 		if (caller.sessionId !== parent.sessionId || caller.blockId !== parent.blockId) {
@@ -140,7 +180,7 @@ export function createRexBatchRail(count: number): RexBatchRail {
 			(tail !== parent && inspectRexBlock(tail).window_id !== windowId)) {
 			throw new Error("Rex batch anchor moved out of its original window");
 		}
-		const first = children.size === 0;
+		const first = children.size === 0 && !rail;
 		// Tail holds all unallocated height. Keep one slot in it and give the rest to the new tail.
 		const slots = count - children.size + 1;
 		const surface = splitRexCommandSurface(name, argv, cwd, tail,

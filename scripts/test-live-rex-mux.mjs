@@ -171,6 +171,27 @@ try {
   close(named);
   console.log("PASS: child title preserves model/agent tags and manual edits");
 
+  // Separate launches share one third-width rail; the caller keeps two thirds.
+  const { outstandingWork } = await import("../src/runtime/outstanding-work.ts");
+  const singles = [];
+  try {
+    for (let i = 0; i < 3; i++) {
+      const b = create([process.execPath, "-e", "setInterval(()=>{},1000)"], `single-${i + 1}`);
+      singles.push(b);
+      outstandingWork.running.set(`smoke-single-${i}`, { id: `smoke-single-${i}`, rexTarget: children.get(b) });
+    }
+    const windowId = json("block", "inspect", "-s", session, anchor, "--json").block.window_id;
+    const rects = new Map();
+    const walk = (node) => { if (node?.block_id) rects.set(node.block_id, node.rect); if (node?.split) { walk(node.split.before); walk(node.split.after); } };
+    for (const layer of json("window", "inspect", "-s", session, windowId, "--json").layers) walk(layer.layout);
+    assert.ok(Math.abs(rects.get(anchor)[2] - 0.67) < 0.02, `caller width ${rects.get(anchor)[2]}`);
+    for (const b of singles) assert.ok(Math.abs(rects.get(b)[2] - 0.33) < 0.02 && rects.get(b)[0] > 0.6, `rail rect ${rects.get(b)}`);
+  } finally {
+    for (let i = 0; i < 3; i++) outstandingWork.running.delete(`smoke-single-${i}`);
+  }
+  for (const b of singles.reverse()) close(b);
+  console.log("PASS: separate launches stack in one third-width rail");
+
   const rail = createRexBatchRail(7);
   const railBlocks = [];
   for (let i = 0; i < 7; i++) {
