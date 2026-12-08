@@ -8,6 +8,7 @@ import { generateSubagentSessionFile, type ResumeMode } from "../session/session
 import { addToolModeDeniedNames, resolveDenyTools } from "../tools/policy.ts";
 import type { SubagentParamsInput } from "../types.ts";
 import { resolveConfiguredExtensionSources } from "./extensions.ts";
+import { assertChildModelNotGoogle } from "./google-model-policy.ts";
 import { resolveSubagentExtensions, resolveSubagentNoSession } from "./policy.ts";
 import { type ResolvedSubagentRuntimePaths, resolveSubagentRuntimePaths } from "./runtime-paths.ts";
 import { buildSkillLaunchPlan, type SkillLaunchPlan } from "./skills.ts";
@@ -191,6 +192,10 @@ export async function buildChildLaunchPlan(options: ChildLaunchPlanOptions): Pro
 			explicitThinking: params.thinking != null,
 		},
 	);
+	assertChildModelNotGoogle(effectiveModelRef, {
+		parentModelRef: options.parentModelRef,
+		modelRegistry: options.modelRegistry,
+	});
 	if (hasAllowedModels) {
 		const defaultModelRef = resolveRef(
 			agentDefs?.model ?? options.parentModelRef,

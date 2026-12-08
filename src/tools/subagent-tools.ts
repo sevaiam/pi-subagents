@@ -2,6 +2,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import type { AgentDefaults } from "../agents/definitions.ts";
+import { assertLaunchChildModelNotGoogle } from "../launch/google-model-policy.ts";
 import { stripInternalLaunchOverrides } from "../launch/launch-overrides.ts";
 import { getMuxBackend } from "../mux.ts";
 import { createRexBatchRail } from "../mux/rex.ts";
@@ -429,6 +430,7 @@ export function registerSubagentCoreTools(
 					const error = getLaunchError(child, agentDefs, currentAgent);
 					if (error) throw new Error(error);
 					const effectiveParams = enforceAgentFrontmatter(child, agentDefs);
+					assertLaunchChildModelNotGoogle(effectiveParams, agentDefs, ctx);
 					const usesBackgroundLaunch = shouldUseBackgroundLaunch(effectiveParams, agentDefs, ctx.hasUI);
 					return {
 						child: effectiveParams,

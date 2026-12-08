@@ -8,6 +8,7 @@ import { getPiInvocation, getSubagentChildProcessEnv, resolveRuntimeExecutable }
 import { resolveDenyEnvPatterns } from "../launch/child-env.ts";
 import { CHILD_CONTEXT_BOUNDARY_SYSTEM_PROMPT } from "../launch/context-boundary.ts";
 import { parseEnvString } from "../launch/env.ts";
+import { assertChildModelNotGoogle } from "../launch/google-model-policy.ts";
 import {
 	getExtensionLaunchArgs,
 	getPersistedPromptLaunchArgs,
@@ -94,6 +95,7 @@ async function getWrapUpLaunchParts(running: RunningSubagent, signal?: AbortSign
 		...metadata,
 		...(running.modelRef ? { modelRef: running.modelRef } : {}),
 	};
+	assertChildModelNotGoogle(invocationMetadata.modelRef ?? invocationMetadata.model);
 	const extensionArgs = getExtensionLaunchArgs(invocationMetadata.extensions, subagentDonePath, false);
 	const parityArgs = [
 		...getPersistedPromptLaunchArgs(invocationMetadata),
