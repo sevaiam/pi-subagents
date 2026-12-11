@@ -2,12 +2,8 @@ import type { AgentDefaults } from "../agents/definitions.ts";
 import { splitModelRef } from "../agents/model-refs.ts";
 import type { SubagentParamsInput } from "../types.ts";
 
-/**
- * Models on these providers bill the user's Google API key. That key is for
- * orchestration only: Pi children never run on these providers. Gemini/Neon
- * delegation goes through the agy-task skill (subscription) instead.
- */
-const GOOGLE_API_PROVIDERS = new Set(["google", "google-vertex"]);
+/** Google providers are for orchestration only. Delegate Gemini/Neon work through agy-task. */
+const GOOGLE_API_PROVIDERS = new Set(["google", "google-vertex", "google-ai-ultra"]);
 
 interface ModelLookup {
 	getAvailable(): Array<{ provider: string; id: string }>;
@@ -49,15 +45,15 @@ function isGoogleApiProvider(provider: string | undefined): boolean {
 
 function formatGoogleChildModelError(detail: string): string {
 	return (
-		`Error: ${detail} Pi subagents must not run on Google API models (providers google, google-vertex): ` +
-		"the Google API key is for orchestration only. For Gemini/Neon work, use the agy-task skill " +
+		`Error: ${detail} Pi subagents must not run on Google models (providers ${[...GOOGLE_API_PROVIDERS].join(", ")}). ` +
+		"For Gemini/Neon work, use the agy-task skill " +
 		"(~/.pi/agent/skills/agy-task/SKILL.md). Pass an explicit non-Google model (for example " +
 		"anthropic/claude-opus-5-5) only if the user asked for one. No subagent was started."
 	);
 }
 
 /**
- * Throw before any child starts when it would run on a Google API provider.
+ * Throw before any child starts when it would run on a Google provider.
  * Fail closed when the parent runs on a Google provider and the child model
  * or its provider cannot be determined.
  */
@@ -95,7 +91,7 @@ export function assertChildModelNotGoogle(
 	if (providers.some(isGoogleApiProvider)) {
 		throw new Error(
 			formatGoogleChildModelError(
-				`Child model ${model}${source} runs on a Google API provider.`,
+				`Child model ${model}${source} runs on a Google provider.`,
 			),
 		);
 	}

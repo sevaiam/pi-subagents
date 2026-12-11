@@ -26,6 +26,7 @@ import {
 import "../support/ambient-spawn-grant.ts";
 
 const NEON = { provider: "google", id: "gemini-4-neon" };
+const ULTRA = { provider: "google-ai-ultra", id: NEON.id };
 const SOL = { provider: "openai", id: "gpt-6.2-sol" };
 const OPUS = "anthropic/claude-opus-5-5";
 const registry = {
@@ -147,7 +148,24 @@ async function settle(): Promise<void> {
 	}
 }
 
-describe("Google API model policy for Pi children", () => {
+describe("Google model policy for Pi children", () => {
+	it("blocks explicit and inherited Ultra models but allows explicit Opus", async () => {
+		resetSpawnWidthForTest();
+		const { launched, execute } = createSubagentTool();
+		await assert.rejects(
+			() => execute(SOL, [child("ultra-scout", "google-ai-ultra/gemini-4-neon:low")]),
+			/providers google, google-vertex, google-ai-ultra.*agy-task/s,
+		);
+		await assert.rejects(
+			() => execute(ULTRA, [child("ultra-scout")]),
+			/inherited from the parent.*agy-task/s,
+		);
+		assert.deepEqual(launched, []);
+		await execute(ULTRA, [child("opus-scout", OPUS)]);
+		assert.deepEqual(launched, ["opus-scout"]);
+		await settle();
+	});
+
 	it("refuses a child that inherits a Google parent model", async () => {
 		resetSpawnWidthForTest();
 		const { launched, execute } = createSubagentTool();
@@ -233,7 +251,7 @@ describe("Google API model policy for Pi children", () => {
 		);
 		assert.throws(
 			() => assertChildModelNotGoogle("gemini-4-neon", solParent),
-			/Google API provider/,
+			/Google provider/,
 		);
 		assert.doesNotThrow(() =>
 			assertChildModelNotGoogle("claude-opus-5-5", neonParent),
