@@ -28,6 +28,7 @@ function createRuntime(
 	session = SessionManager.inMemory(createTestDir()),
 ) {
 	let currentTools = [...activeTools];
+	const setActiveToolsCalls: string[][] = [];
 	const pi: OrchestratorRuntimeAPI = {
 		appendEntry(customType: string, data: unknown) {
 			assert.equal(customType, "pi-subagents:orchestrator");
@@ -37,6 +38,7 @@ function createRuntime(
 			return [...currentTools];
 		},
 		setActiveTools(toolNames: string[]) {
+			setActiveToolsCalls.push([...toolNames]);
 			currentTools = [...toolNames];
 		},
 	};
@@ -46,7 +48,13 @@ function createRuntime(
 		sessionManager: session,
 		ui: { notify() {} },
 	};
-	return { pi, session, ctx, getActiveTools: () => [...currentTools] };
+	return {
+		pi,
+		session,
+		ctx,
+		getActiveTools: () => [...currentTools],
+		setActiveToolsCalls,
+	};
 }
 
 describe("orchestrator runtime persistence", () => {
@@ -230,6 +238,156 @@ describe("orchestrator runtime persistence", () => {
 		assert.deepEqual(runtime.getActiveTools(), []);
 		assert.equal(controller.setMode(false, runtime.ctx).ok, true);
 		assert.deepEqual(runtime.getActiveTools(), ["read"]);
+	});
+
+	it("preserves newly active startup tools for a saved normal parent and persists the updated state", () => {
+		const session = SessionManager.inMemory(createTestDir());
+		appendOrchestratorSessionState(session, false, [
+			"read",
+			"bash",
+			"subagent",
+		]);
+
+		const resumedTools = [
+			"read",
+			"bash",
+			"subagent",
+			"custom_tool",
+			"cli_added_tool",
+		];
+		const resumed = createRuntime(resumedTools, session);
+		const resumedController = createOrchestratorController(resumed.pi, {
+			agentDir: createTestDir(),
+			environment: {},
+		});
+		resumedController.handleSessionStart(resumed.ctx);
+
+		assert.equal(resumedController.getSnapshot(resumed.ctx).currentMode, false);
+		assert.deepEqual(resumed.getActiveTools(), resumedTools);
+		assert.deepEqual(
+			resumedController.getSnapshot(resumed.ctx).normalActiveTools,
+			resumedTools,
+		);
+		assert.deepEqual(resumed.setActiveToolsCalls, []);
+		assert.deepEqual(readOrchestratorSessionState(session.getBranch()), {
+			enabled: false,
+			activeTools: resumedTools,
+		});
+
+		const branchLengthAfterResume = session.getBranch().length;
+
+		// Next restart with the updated active set preserves all tools without
+		// appending a duplicate orchestrator state entry.
+		const nextRestart = createRuntime(resumedTools, session);
+		const nextController = createOrchestratorController(nextRestart.pi, {
+			agentDir: createTestDir(),
+			environment: {},
+		});
+		nextController.handleSessionStart(nextRestart.ctx);
+
+		assert.equal(
+			nextController.getSnapshot(nextRestart.ctx).currentMode,
+			false,
+		);
+		assert.deepEqual(nextRestart.getActiveTools(), resumedTools);
+		assert.deepEqual(
+			nextController.getSnapshot(nextRestart.ctx).normalActiveTools,
+			resumedTools,
+		);
+		assert.deepEqual(nextRestart.setActiveToolsCalls, []);
+		assert.equal(session.getBranch().length, branchLengthAfterResume);
+
+		assert.equal(nextController.setMode(true, nextRestart.ctx).ok, true);
+		assert.deepEqual(nextRestart.getActiveTools(), ["subagent"]);
+		assert.equal(nextController.setMode(false, nextRestart.ctx).ok, true);
+		assert.deepEqual(nextRestart.getActiveTools(), resumedTools);
+	});
+
+	it("does not regain excluded tools on a restricted normal startup and carries the narrowed state across restarts", () => {
+		const session = SessionManager.inMemory(createTestDir());
+		appendOrchestratorSessionState(session, false, [
+			"read",
+			"bash",
+			"edit",
+			"write",
+			"subagent",
+		]);
+
+		const restrictedTools = ["read", "subagent", "custom_tool"];
+		const restricted = createRuntime(restrictedTools, session);
+		const restrictedController = createOrchestratorController(restricted.pi, {
+			agentDir: createTestDir(),
+			environment: {},
+		});
+		restrictedController.handleSessionStart(restricted.ctx);
+
+		assert.equal(
+			restrictedController.getSnapshot(restricted.ctx).currentMode,
+			false,
+		);
+		assert.deepEqual(restricted.getActiveTools(), restrictedTools);
+		assert.deepEqual(
+			restrictedController.getSnapshot(restricted.ctx).normalActiveTools,
+			restrictedTools,
+		);
+		assert.deepEqual(restricted.setActiveToolsCalls, []);
+		assert.deepEqual(readOrchestratorSessionState(session.getBranch()), {
+			enabled: false,
+			activeTools: restrictedTools,
+		});
+
+		// Enabling orchestrator mode after the restricted startup and restarting
+		// with default tools must not restore the previously excluded tools.
+		assert.equal(restrictedController.setMode(true, restricted.ctx).ok, true);
+		assert.deepEqual(restricted.getActiveTools(), ["subagent"]);
+
+		const nextRestart = createRuntime(
+			["read", "bash", "edit", "write", "subagent", "custom_tool"],
+			session,
+		);
+		const nextController = createOrchestratorController(nextRestart.pi, {
+			agentDir: createTestDir(),
+			environment: {},
+		});
+		nextController.handleSessionStart(nextRestart.ctx);
+
+		assert.equal(nextController.getSnapshot(nextRestart.ctx).currentMode, true);
+		assert.deepEqual(nextRestart.getActiveTools(), ["subagent"]);
+		assert.deepEqual(
+			nextController.getSnapshot(nextRestart.ctx).normalActiveTools,
+			restrictedTools,
+		);
+		assert.equal(nextController.setMode(false, nextRestart.ctx).ok, true);
+		assert.deepEqual(nextRestart.getActiveTools(), restrictedTools);
+	});
+
+	it("narrows a saved enabled orchestrator baseline when startup excludes previously saved tools", () => {
+		const session = SessionManager.inMemory(createTestDir());
+		appendOrchestratorSessionState(session, true, ["read", "bash", "subagent"]);
+
+		const restricted = createRuntime(["read", "subagent"], session);
+		const restrictedController = createOrchestratorController(restricted.pi, {
+			agentDir: createTestDir(),
+			environment: {},
+		});
+		restrictedController.handleSessionStart(restricted.ctx);
+
+		assert.equal(
+			restrictedController.getSnapshot(restricted.ctx).currentMode,
+			true,
+		);
+		assert.deepEqual(restricted.getActiveTools(), ["subagent"]);
+		assert.deepEqual(
+			restrictedController.getSnapshot(restricted.ctx).normalActiveTools,
+			["read", "subagent"],
+		);
+		assert.deepEqual(readOrchestratorSessionState(session.getBranch()), {
+			enabled: true,
+			activeTools: ["read", "subagent"],
+		});
+
+		assert.equal(restrictedController.setMode(false, restricted.ctx).ok, true);
+		assert.deepEqual(restricted.getActiveTools(), ["read", "subagent"]);
 	});
 
 	it("restores branch state across tree navigation and session reload", () => {

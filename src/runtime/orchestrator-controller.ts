@@ -298,14 +298,15 @@ export function createOrchestratorController(
 		const previousMode = currentMode;
 		const currentTools = getCurrentTools();
 		const persisted = readBranchState(ctx);
+		const enabled = persisted?.enabled ?? effectiveDefault.value;
 		const baseline = chooseOrchestratorBaseline(
 			persisted?.activeTools,
 			previousMode,
 			currentTools,
 			normalActiveTools,
 			!initialized,
+			enabled,
 		);
-		const enabled = persisted?.enabled ?? effectiveDefault.value;
 		const shouldPersist =
 			persistMissing &&
 			(!persisted?.activeTools ||
@@ -328,7 +329,8 @@ export function createOrchestratorController(
 				? filterOrchestratorTools(baseline)
 				: filterOrchestratorTools(currentTools)
 			: baseline;
-		setCurrentTools(desiredTools);
+		if (!sameOrchestratorTools(currentTools, desiredTools))
+			setCurrentTools(desiredTools);
 		modeActiveTools = enabled ? [...desiredTools] : [];
 		baselineDirty = false;
 	}

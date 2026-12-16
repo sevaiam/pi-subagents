@@ -75,12 +75,15 @@ export function chooseOrchestratorBaseline(
 	currentTools: readonly string[],
 	previousNormalTools: readonly string[],
 	isFreshRuntime: boolean,
+	targetMode: boolean,
 ): string[] {
 	if (persistedTools && sameOrchestratorTools(currentTools, persistedTools))
 		return [...persistedTools];
 	// A fresh controller has no live reconfiguration history. Keep the
-	// persisted baseline, but never restore tools absent from this startup.
-	if (isFreshRuntime && persistedTools)
+	// persisted baseline only while orchestrator mode stays enabled, and
+	// never restore tools absent from this startup. When orchestrator mode
+	// is off, Pi's active tool list is authoritative.
+	if (isFreshRuntime && targetMode && persistedTools)
 		return intersectOrchestratorTools(persistedTools, currentTools);
 	if (currentToolsAreControllerRestricted(previousMode, currentTools)) {
 		return [...(persistedTools ?? previousNormalTools ?? currentTools)];
