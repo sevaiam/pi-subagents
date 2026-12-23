@@ -107,6 +107,47 @@ export let moduleAbortController = initializeModuleReloadState();
 export let stopAfterCurrentSubagentBatch = false;
 let currentSubagentBatchHasBlocking = false;
 
+interface ParentSessionContextLike {
+	sessionManager?: {
+		getSessionId?(): string | null | undefined;
+		getHeader?(): { id?: string | null } | null | undefined;
+	};
+}
+
+let currentParentSessionContext: ParentSessionContextLike | undefined;
+
+function hasSessionIdSource(ctx: ParentSessionContextLike | undefined): boolean {
+	const sessionManager = ctx?.sessionManager;
+	return typeof sessionManager?.getSessionId === "function" || typeof sessionManager?.getHeader === "function";
+}
+
+export function setParentSessionContext(ctx: ParentSessionContextLike | undefined): void {
+	currentParentSessionContext = ctx;
+}
+
+export function syncParentSessionContext(ctx: ParentSessionContextLike | undefined): void {
+	if (!hasSessionIdSource(ctx)) return;
+	currentParentSessionContext = ctx;
+}
+
+export function getCurrentParentSessionId(): string | null {
+	const sessionManager = currentParentSessionContext?.sessionManager;
+	if (!sessionManager) return null;
+	try {
+		const sessionId = sessionManager.getSessionId?.();
+		if (typeof sessionId === "string") return sessionId.length > 0 ? sessionId : null;
+	} catch {
+		// Fall through to the session header if live lookup fails during transition.
+	}
+	try {
+		const headerId = sessionManager.getHeader?.()?.id;
+		if (typeof headerId === "string" && headerId.length > 0) return headerId;
+	} catch {
+		// Treat unreadable session metadata as no verified session ID.
+	}
+	return null;
+}
+
 export function resetSubagentBatchStopRequest(): void {
 	stopAfterCurrentSubagentBatch = false;
 	currentSubagentBatchHasBlocking = false;
@@ -158,5 +199,6 @@ export function resetRuntimeStateForTest(resetAmbient: () => void): void {
 	completedSubagentResults.clear();
 	resetSpawnWidthForTest();
 	resetSubagentBatchStopRequest();
+	setParentSessionContext(undefined);
 	widgetManager.reset();
 }

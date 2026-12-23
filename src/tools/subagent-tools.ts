@@ -21,6 +21,7 @@ import {
 	getCoordinatorOnlyTurnPrompt,
 	getSubagentBatchStopMetadata,
 	markSubagentBatchBlocking,
+	syncParentSessionContext,
 } from "../runtime/state.ts";
 import {
 	claimSpawnWidthSlot,
@@ -31,7 +32,6 @@ import {
 } from "../runtime/spawn-width.ts";
 import { launchVerifiedFanOut } from "../vf/run/launch.ts";
 import type { RunningSubagent, SubagentParamsInput, SubagentResult } from "../types.ts";
-
 import { formatSubagentBatchLines, formatTaskPreview, renderSubagentCompletionText } from "./message-renderers.ts";
 import { applySynchronousLaunchPolicy, getBackgroundAutoExitWarning, getSubagentToolsWarning } from "./policy.ts";
 import { registerSetTabTitleTool } from "./set-tab-title.ts";
@@ -421,6 +421,7 @@ export function registerSubagentCoreTools(
 				getAfterLaunchPrompt(),
 			parameters: SubagentParams,
 			execute: async (toolCallId, params, signal, _onUpdate, ctx) => {
+				syncParentSessionContext(ctx);
 				const children = getRequestedChildren(params as SubagentToolParams);
 				const widthLimit = getSpawnWidthLimit();
 				if (children.length > widthLimit) return getBatchWidthValidationError(children.length, widthLimit);

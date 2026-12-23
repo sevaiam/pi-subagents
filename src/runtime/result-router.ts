@@ -1,11 +1,14 @@
 import { outstandingWork } from "./outstanding-work.ts";
 import type { CompletedSubagentResult, RunningSubagent, SubagentPingMessageDetails, SubagentResult } from "../types.ts";
 import { formatContextExitNotice, formatFinalContextUsage, formatSessionRef } from "./final-context-usage.ts";
+import { isSubagentChildEnvironment } from "./orchestrator-policy.ts";
 import { releaseSpawnWidthSlot } from "./spawn-width.ts";
 import {
 	buildCompletedSubagentResult,
 	cacheCompletedSubagentResult,
 	clearSubagentShutdownTimer,
+	completedSubagentResults,
+	getCurrentParentSessionId,
 	hasRealSubagentOutput,
 	runningSubagents,
 	stopAfterCurrentSubagentBatch,
@@ -48,10 +51,13 @@ export function routeSubagentOutcome(options: RouteSubagentOutcomeOptions): Rout
 		deliverSubagentPing(pi, running, result, formatElapsed);
 		return { kind: "ping", delivered: true };
 	}
+	const existing = completedSubagentResults.get(running.id);
 	const completed =
 		running.allowSteerDelivery === false && !running.resultOwner
 			? buildCompletedSubagentResult(running, result)
-			: cacheCompletedSubagentResult(running, result);
+			: existing?.deliveredTo
+				? existing
+				: cacheCompletedSubagentResult(running, result);
 	releaseSpawnWidthSlot(running);
 	runningSubagents.delete(running.id);
 	updateWidget();
@@ -89,16 +95,27 @@ export function deliverCompletedSubagentResult(
 	return completed;
 }
 
+const UNATTENDED_REVIEW_PARENT_SESSION_ID_PATTERN = /^(?:prw-ital-[1-9][0-9]*|prw-pr-[0-9a-f]{32})$/;
+
+export function isUnattendedReviewParentSessionId(sessionId: string | null | undefined): boolean {
+	return typeof sessionId === "string" && UNATTENDED_REVIEW_PARENT_SESSION_ID_PATTERN.test(sessionId);
+}
+
+function isUnattendedReviewParentSession(): boolean {
+	if (isSubagentChildEnvironment()) return false;
+	return isUnattendedReviewParentSessionId(getCurrentParentSessionId());
+}
+
 function getCompletedResultDeliveryMode(): "nextTurn" | "steer" {
-	// A result that lands while the parent is still unwinding its async-launch
-	// batch waits for the next human prompt, so the chat does not stay in the
-	// Working state and swallow the operator's next input as a steer. An
-	// auto-exit session never gets that prompt: the loop ends, the running
-	// count is already zero, and a `nextTurn` message is not pending, so the
-	// session would close with the report unread. Pi still drains queued steers
-	// after a terminating batch, so steer is the delivery that guarantees the
-	// model reads it there.
-	return stopAfterCurrentSubagentBatch && !isAutoExitSession() ? "nextTurn" : "steer";
+	// A result that lands while the parent unwinds an async-launch batch waits
+	// for the next human prompt, so the chat does not stay in the Working state
+	// and swallow operator input as a steer. Auto-exit sessions and unattended
+	// review parents never receive a human prompt, so a `nextTurn` message would
+	// stay unread. Pi drains queued steers during an active tool batch and after
+	// a terminating batch, and triggers a turn when the parent is idle.
+	return stopAfterCurrentSubagentBatch && !isAutoExitSession() && !isUnattendedReviewParentSession()
+		? "nextTurn"
+		: "steer";
 }
 
 function isAutoExitSession(): boolean {

@@ -73,7 +73,9 @@ import {
 	markSubagentBatchBlocking,
 	requestSubagentBatchStop,
 	resetSubagentBatchStopRequest,
+	setParentSessionContext,
 	stopAfterCurrentSubagentBatch,
+	syncParentSessionContext,
 } from "./runtime/state.ts";
 import { registerSubagentMessageRenderers } from "./tools/message-renderers.ts";
 import { registerSubagentResumeTool } from "./tools/resume-tool.ts";
@@ -143,6 +145,7 @@ function muxUnavailableResult(kind: "subagents" | "tab-title" = "subagents") {
 }
 
 export default function subagentsExtension(pi: ExtensionAPI) {
+	setParentSessionContext(undefined);
 	// Register nothing when the user has no named agents. The factory re-runs
 	// on every session replacement (/new, /resume, /fork) and on /reload, so
 	// creating an agent file and starting a session restores the full surface.
@@ -174,6 +177,7 @@ export default function subagentsExtension(pi: ExtensionAPI) {
 		initializeSpawnWidthForSession();
 		void workReporting.start(ctx);
 		latestContext = ctx;
+		setParentSessionContext(ctx);
 		resetSubagentBatchStopRequest();
 		applySubagentLineage(ctx);
 		attachWidgetContext(ctx);
@@ -258,7 +262,8 @@ export default function subagentsExtension(pi: ExtensionAPI) {
 		};
 	});
 
-	pi.on("before_agent_start", (event) => {
+	pi.on("before_agent_start", (event, ctx) => {
+		syncParentSessionContext(ctx);
 		const rosterResult = pendingAmbientRoster
 			? {
 					message: {
@@ -286,12 +291,14 @@ export default function subagentsExtension(pi: ExtensionAPI) {
 		};
 	});
 
-	pi.on("input", () => {
+	pi.on("input", (_event, ctx) => {
+		syncParentSessionContext(ctx);
 		resetSubagentBatchStopRequest();
 		return { action: "continue" as const };
 	});
 
-	pi.on("message_end", (event) => {
+	pi.on("message_end", (event, ctx) => {
+		syncParentSessionContext(ctx);
 		// Mixed-batch barrier: when an assistant message contains BOTH an async
 		// subagent launch (subagent or subagent_resume) AND a non-subagent tool,
 		// mark the batch blocking before any tool runs. The shared
@@ -305,7 +312,8 @@ export default function subagentsExtension(pi: ExtensionAPI) {
 		classifyAssistantMessageForMixedBatch(message, (agent, cwd) => (agent ? loadAgentDefaults(agent, cwd) : null));
 	});
 
-	pi.on("tool_call", (event) => {
+	pi.on("tool_call", (event, ctx) => {
+		syncParentSessionContext(ctx);
 		const orchestratorResult = orchestrator.handleToolCall(event);
 		if (orchestratorResult) return orchestratorResult;
 		if (event.toolName !== SUBAGENT_TOOL_NAME) return {};
@@ -327,14 +335,18 @@ export default function subagentsExtension(pi: ExtensionAPI) {
 	});
 
 	pi.on("session_tree", (_event, ctx) => {
+		if (ctx) latestContext = ctx;
+		syncParentSessionContext(ctx);
 		orchestrator.handleSessionTree(ctx);
 	});
 
-	pi.on("turn_start", () => {
+	pi.on("turn_start", (_event, ctx) => {
+		syncParentSessionContext(ctx);
 		resetSubagentBatchStopRequest();
 	});
 
-	pi.on("agent_end", () => {
+	pi.on("agent_end", (_event, ctx) => {
+		syncParentSessionContext(ctx);
 		resetSubagentBatchStopRequest();
 		markInitialPromptLaunchComplete();
 	});
@@ -352,6 +364,8 @@ export default function subagentsExtension(pi: ExtensionAPI) {
 			resetSubagentBatchStopRequest();
 			return;
 		}
+		latestContext = undefined;
+		setParentSessionContext(undefined);
 		await workReporting.stop();
 		orchestrator.handleSessionShutdown(ctx);
 

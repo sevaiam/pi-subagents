@@ -5,7 +5,12 @@ import { endedUnderContextPressure } from "../session/completion-reason.ts";
 import { readSubagentTimeoutSidecar } from "../session/timeout-sidecar.ts";
 import { type ResumeServiceRuntime, resumeSubagentSession } from "../runtime/resume-service.ts";
 import { shouldAwaitSubagentLaunch } from "../runtime/running-registry.ts";
-import { getSubagentBatchStopMetadata, markSubagentBatchBlocking, requestSubagentBatchStop } from "../runtime/state.ts";
+import {
+	getSubagentBatchStopMetadata,
+	markSubagentBatchBlocking,
+	requestSubagentBatchStop,
+	syncParentSessionContext,
+} from "../runtime/state.ts";
 import { readSubagentLaunchMetadata } from "../session/session-files.ts";
 import type { RunningSubagent, SubagentResult } from "../types.ts";
 import { formatTaskPreview, renderSubagentCompletionText } from "./message-renderers.ts";
@@ -152,6 +157,7 @@ export function registerSubagentResumeTool(
 			return component;
 		},
 		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+			syncParentSessionContext(ctx);
 			const sessionFile = params.sessionFile;
 			if (!sessionFile) throw new Error("Session file is required.");
 			assertResumeAllowed(sessionFile);
